@@ -1,19 +1,21 @@
 import { create } from 'zustand';
+import { persist } from 'zustand/middleware';
 
 interface AuthState {
   isAuthenticated: boolean;
-  login: (username: string, pass: string) => boolean;
+  login: () => void;
   logout: () => void;
 }
 
-export const useAuthStore = create<AuthState>((set) => ({
-  isAuthenticated: false, // Default false agar user tertahan di halaman login
-  login: (username, pass) => {
-    if (username === 'admin' && pass === 'Masbang14!') {
-      set({ isAuthenticated: true });
-      return true;
+export const useAuthStore = create<AuthState>()(
+  persist(
+    (set) => ({
+      isAuthenticated: false,
+      login: () => set({ isAuthenticated: true }),
+      logout: () => set({ isAuthenticated: false }),
+    }),
+    {
+      name: 'auth-storage', // Menyimpan state ke Local Storage browser
     }
-    return false;
-  },
-  logout: () => set({ isAuthenticated: false }),
-}));
+  )
+);

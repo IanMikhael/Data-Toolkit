@@ -17,7 +17,7 @@ export default function Visualization() {
     const fetchDatasets = async () => {
       try {
         const res = await axios.get('/api/datasets/');
-        setDatasets(res.data.data);
+        setDatasets(res.data.data || []);
       } catch (err) { console.error("Gagal memuat daftar dataset", err); }
     };
     fetchDatasets();
@@ -34,7 +34,7 @@ export default function Visualization() {
       
       // Refresh daftar dropdown
       const res = await axios.get('/api/datasets/');
-      setDatasets(res.data.data);
+      setDatasets(res.data.data || []);
     } catch (err) { alert("Gagal mengunggah file"); } 
     finally { setUploading(false); }
   };
@@ -70,7 +70,7 @@ export default function Visualization() {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  const columns = result ? Object.keys(result.dtypes) : [];
+  const columns = result?.dtypes ? Object.keys(result.dtypes) : [];
 
   const themeColors: Record<string, string[]> = {
     blue: ['#3b82f6', '#60a5fa', '#93c5fd', '#bfdbfe'],
