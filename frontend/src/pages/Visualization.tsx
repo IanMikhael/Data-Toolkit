@@ -62,7 +62,8 @@ export default function Visualization() {
   const [yAxis, setYAxis] = useState('');
   const [aggFunc, setAggFunc] = useState('sum');
   const [colorTheme, setColorTheme] = useState('blue');
-  const [sortByValue, setSortByValue] = useState(true);
+  // const [sortByValue, setSortByValue] = useState(true);
+  const [sortByValue] = useState(true);
   
   // Text Config
   const [textContent, setTextContent] = useState('');
