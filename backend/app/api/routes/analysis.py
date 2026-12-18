@@ -1,3 +1,5 @@
+from fastapi import Depends
+from app.core.security import get_current_user, safe_file_path, assert_readonly_sql
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel
 import polars as pl
@@ -7,7 +9,7 @@ import re
 from typing import Optional
 from app.utils.dataset_loader import load_dataframe
 
-router = APIRouter()
+router = APIRouter(dependencies=[Depends(get_current_user)])
 
 
 class AggregationRequest(BaseModel):
@@ -89,7 +91,7 @@ async def get_dataset_summary(request: SummaryRequest):
         raise HTTPException(status_code=404, detail="File tidak ditemukan.")
 
     try:
-        df, sheet_names, current_sheet = load_dataframe(request.file_path, request.sheet_name)
+        df, sheet_names, current_sheet = load_dataframe(safe_file_path(request.file_path), request.sheet_name)
 
         rows = df.height
         cols = df.width
@@ -192,7 +194,7 @@ async def get_column_profile(request: ColumnProfileRequest):
     try:
         from app.services.column_profiler import build_column_profile
 
-        df, sheet_names, current_sheet = load_dataframe(request.file_path, request.sheet_name)
+        df, sheet_names, current_sheet = load_dataframe(safe_file_path(request.file_path), request.sheet_name)
         profile_data = build_column_profile(df, request.column_name)
         profile_data["sheet_names"] = sheet_names
         profile_data["current_sheet"] = current_sheet
@@ -217,7 +219,7 @@ async def get_quality_report(request: SummaryRequest):
     try:
         from app.services.quality_auditor import build_quality_report
 
-        df, sheet_names, current_sheet = load_dataframe(request.file_path, request.sheet_name)
+        df, sheet_names, current_sheet = load_dataframe(safe_file_path(request.file_path), request.sheet_name)
         report_data = build_quality_report(df)
         report_data["sheet_names"] = sheet_names
         report_data["current_sheet"] = current_sheet
@@ -240,7 +242,7 @@ async def get_eda_chart(request: EdaChartRequest):
     try:
         from app.services.eda_visualizer import build_eda_chart
 
-        df, sheet_names, current_sheet = load_dataframe(request.file_path, request.sheet_name)
+        df, sheet_names, current_sheet = load_dataframe(safe_file_path(request.file_path), request.sheet_name)
         chart_data = build_eda_chart(
             df=df,
             chart_type=request.chart_type,

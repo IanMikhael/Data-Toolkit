@@ -1,3 +1,4 @@
+import React from 'react';
 import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom';
 import Layout from './components/Layout';
 import Home from './pages/Home';
@@ -6,10 +7,11 @@ import DatabaseConnector from './pages/DatabaseConnector';
 import Analysis from './pages/Analysis';
 import Visualization from './pages/Visualization';
 import Login from './pages/Login';
+import Settings from './pages/Settings';
 import { useAuthStore } from './store/useAuthStore';
 
 // Komponen pelindung rute
-const ProtectedRoute = ({ children }: { children: JSX.Element }) => {
+const ProtectedRoute = ({ children }: { children: React.ReactNode }) => {
   const isAuthenticated = useAuthStore((state) => state.isAuthenticated);
   return isAuthenticated ? children : <Navigate to="/login" replace />;
 };
@@ -31,6 +33,7 @@ export default function App() {
           <Route path="databases" element={<DatabaseConnector />} />
           <Route path="analysis" element={<Analysis />} />
           <Route path="visualization" element={<Visualization />} />
+          <Route path="settings" element={<Settings />} />
           <Route path="*" element={
             <div className="flex h-[60vh] items-center justify-center text-slate-400">
               Fitur ini sedang dalam tahap pengembangan (Coming Soon).

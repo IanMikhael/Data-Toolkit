@@ -12,6 +12,11 @@ import {
   Edit2,
   FolderOpen,
   ChevronLeft,
+  ChevronDown,
+  ChevronUp,
+  ChevronRight,
+  Undo2,
+  Redo2,
   X,
   FileText,
   CheckCircle2,
@@ -65,6 +70,12 @@ export default function DataExplorer() {
 
   // Cleaning state
   const [isCleaning, setIsCleaning] = useState(false);
+  const [showCleaningTools, setShowCleaningTools] = useState(true);
+  const [analysisDirty, setAnalysisDirty] = useState(false);
+  const [canUndo, setCanUndo] = useState(false);
+  const [canRedo, setCanRedo] = useState(false);
+  const [undoCount, setUndoCount] = useState(0);
+  const [redoCount, setRedoCount] = useState(0);
   const [dtypeCol, setDtypeCol] = useState('');
   const [dtypeTarget, setDtypeTarget] = useState('str');
   const [filterCol, setFilterCol] = useState('');
@@ -72,9 +83,18 @@ export default function DataExplorer() {
   const [sortCol, setSortCol] = useState('');
   const [sortDesc, setSortDesc] = useState(false);
   const [headerRow, setHeaderRow] = useState('');
+  const [dropRowsAbove, setDropRowsAbove] = useState(true);
   const [findCol, setFindCol] = useState('');
   const [findVal, setFindVal] = useState('');
   const [replaceVal, setReplaceVal] = useState('');
+  const [textCol, setTextCol] = useState('');
+  const [textMode, setTextMode] = useState('trim');
+  const [fillCol, setFillCol] = useState('');
+  const [fillStrategy, setFillStrategy] = useState('custom');
+  const [fillVal, setFillVal] = useState('');
+  const [currencyCol, setCurrencyCol] = useState('');
+  const [dropCol, setDropCol] = useState('');
+  const [dupSubsetCol, setDupSubsetCol] = useState('');
 
   // Inline editing & table search
   const [editingCell, setEditingCell] = useState<{ row: number; col: string; initialVal: string } | null>(null);
@@ -327,6 +347,10 @@ export default function DataExplorer() {
         sheet_names: preservedSheets,
         current_sheet: resolvedSheet,
       });
+      setCanUndo(Boolean(cleaned.can_undo));
+      setCanRedo(Boolean(cleaned.can_redo));
+      setUndoCount(cleaned.undo_count || 0);
+      setRedoCount(cleaned.redo_count || 0);
 
       setSelectedProfileColumn(nextProfileCol);
       setColumnProfile(null);
@@ -365,15 +389,16 @@ export default function DataExplorer() {
     }
   };
 
-  const handlePreviewIssues = async (type: 'duplicates' | 'nulls', columnName?: string) => {
+  const handlePreviewIssues = async (type: 'duplicates' | 'nulls', columnName?: string, subsetCols?: string) => {
     if (!result?.file_path) return;
     setLoadingIssues(true);
     try {
       const activeSheet = result.current_sheet || result.sheet_names?.[0];
       const sheetQuery = activeSheet ? `&sheet_name=${encodeURIComponent(activeSheet)}` : '';
       const colQuery = columnName ? `&column_name=${encodeURIComponent(columnName)}` : '';
+      const subQuery = subsetCols ? `&subset_cols=${encodeURIComponent(subsetCols)}` : '';
       const res = await axios.get(
-        `/api/cleaning/preview_issues?file_path=${encodeURIComponent(result.file_path)}&issue_type=${type}${sheetQuery}${colQuery}`
+        `/api/cleaning/preview_issues?file_path=${encodeURIComponent(result.file_path)}&issue_type=${type}${sheetQuery}${colQuery}${subQuery}`
       );
       if (!res.data.data || res.data.data.length === 0) {
         setSuccessModal({
@@ -428,6 +453,62 @@ export default function DataExplorer() {
 
   const toggleSelection = (idx: number) => {
     setSelectedIndices((prev) => (prev.includes(idx) ? prev.filter((i) => i !== idx) : [...prev, idx]));
+  };
+
+  useEffect(() => {
+    if (!analysisDirty || !result?.file_path) return;
+    const activeSheet = result.current_sheet || result.sheet_names?.[0];
+    if (activeTab === 'summary' || activeTab === 'profiling') {
+      fetchSummary(result.file_path, activeSheet);
+      setAnalysisDirty(false);
+    } else if (activeTab === 'quality') {
+      fetchQualityReport(result.file_path, activeSheet);
+      setAnalysisDirty(false);
+    }
+  }, [activeTab, analysisDirty]);
+
+  const handleUndoRedo = async (direction: 'undo' | 'redo') => {
+    if (!result?.file_path) return;
+    setIsCleaning(true);
+    try {
+      const activeSheet = result.current_sheet || result.sheet_names?.[0];
+      const res = await axios.post(`/api/cleaning/${direction}`, {
+        file_path: result.file_path,
+        sheet_name: activeSheet,
+      });
+      const updated = res.data.data;
+      setResult({
+        ...result,
+        ...updated,
+        current_sheet: updated.current_sheet || activeSheet,
+      });
+      setCanUndo(Boolean(updated.can_undo));
+      setCanRedo(Boolean(updated.can_redo));
+      setUndoCount(updated.undo_count || 0);
+      setRedoCount(updated.redo_count || 0);
+      if (activeTab === 'summary' || activeTab === 'profiling') {
+        fetchSummary(result.file_path, activeSheet);
+      } else if (activeTab === 'quality') {
+        fetchQualityReport(result.file_path, activeSheet);
+      } else {
+        setAnalysisDirty(true);
+      }
+    } catch (err: any) {
+      alert(err.response?.data?.detail || `Gagal melakukan ${direction}.`);
+    } finally {
+      setIsCleaning(false);
+    }
+  };
+
+  const handleMoveColumn = (colName: string, direction: 'left' | 'right') => {
+    const idx = availableColumns.indexOf(colName);
+    if (idx === -1) return;
+    const targetIdx = direction === 'left' ? idx - 1 : idx + 1;
+    if (targetIdx < 0 || targetIdx >= availableColumns.length) return;
+    const newOrder = [...availableColumns];
+    const [moved] = newOrder.splice(idx, 1);
+    newOrder.splice(targetIdx, 0, moved);
+    applyCleaning('reorder_columns', { columns: newOrder });
   };
 
   const handleExport = () => {
@@ -495,6 +576,7 @@ export default function DataExplorer() {
 
     return (
       <div className="space-y-6 pb-12 relative">
+        <div className="sticky top-0 z-30 bg-slate-50/95 backdrop-blur-sm pt-2 pb-3 -mx-2 px-2 border-b border-slate-200/70 mb-4">
         <div className="flex flex-wrap items-center justify-between gap-4">
           <button
             onClick={() => {
@@ -640,7 +722,9 @@ export default function DataExplorer() {
         </div>
 
         {/* Konten Berdasarkan Tab Aktif */}
-        {activeTab === 'summary' ? (
+              </div>
+
+      {activeTab === 'summary' ? (
           <DatasetSummaryPanel
             summary={summary}
             loading={loadingSummary}
@@ -692,19 +776,50 @@ export default function DataExplorer() {
           />
         ) : (
           <>
-            <div className="bg-white p-6 rounded-2xl shadow-sm border border-slate-200 space-y-5">
+            
+
+
+      <div className="bg-white p-6 rounded-2xl shadow-sm border border-slate-200 space-y-5">
               <div className="flex justify-between items-center border-b border-slate-100 pb-4">
                 <h3 className="text-lg font-bold flex items-center gap-2">
                   <Wand2 className="text-purple-600" /> Cleaning Tools
                 </h3>
-                <button
-                  onClick={handleExport}
-                  className="bg-emerald-600 hover:bg-emerald-700 text-white px-4 py-2 rounded-lg text-sm font-medium transition flex items-center gap-2 shadow-sm"
-                >
-                  <Download size={16} /> Export Hasil Cleaning
-                </button>
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setShowCleaningTools((prev) => !prev)}
+                    className="bg-white hover:bg-slate-50 text-slate-700 border border-slate-200 px-3 py-2 rounded-lg text-sm font-semibold transition flex items-center gap-1.5"
+                  >
+                    {showCleaningTools ? <ChevronUp size={15} /> : <ChevronDown size={15} />}
+                    {showCleaningTools ? 'Sembunyikan' : 'Tampilkan'}
+                  </button>
+                  <button
+                    onClick={() => handleUndoRedo('undo')}
+                    disabled={isCleaning || !canUndo}
+                    title="Batalkan perubahan terakhir (Undo)"
+                    className="bg-slate-100 hover:bg-slate-200 text-slate-700 border border-slate-200 px-3 py-2 rounded-lg text-sm font-semibold transition flex items-center gap-1.5 disabled:opacity-40"
+                  >
+                    <Undo2 size={15} /> Undo{undoCount > 0 ? ` (${undoCount})` : ''}
+                  </button>
+                  <button
+                    onClick={() => handleUndoRedo('redo')}
+                    disabled={isCleaning || !canRedo}
+                    title="Ulangi perubahan yang dibatalkan (Redo)"
+                    className="bg-slate-100 hover:bg-slate-200 text-slate-700 border border-slate-200 px-3 py-2 rounded-lg text-sm font-semibold transition flex items-center gap-1.5 disabled:opacity-40"
+                  >
+                    <Redo2 size={15} /> Redo{redoCount > 0 ? ` (${redoCount})` : ''}
+                  </button>
+                  <button
+                    onClick={handleExport}
+                    className="bg-emerald-600 hover:bg-emerald-700 text-white px-4 py-2 rounded-lg text-sm font-medium transition flex items-center gap-2 shadow-sm"
+                  >
+                    <Download size={16} /> Export Hasil Cleaning
+                  </button>
+                </div>
               </div>
 
+              {showCleaningTools && (
+              <>
               <div className="flex gap-3 mb-2">
                 <button
                   onClick={() => handlePreviewIssues('duplicates')}
@@ -787,13 +902,22 @@ export default function DataExplorer() {
                       className={inputUI}
                     />
                     <button
-                      onClick={() => applyCleaning('set_header', { index: parseInt(headerRow, 10) - 1 })}
+                      onClick={() => applyCleaning('set_header', { index: parseInt(headerRow, 10) - 1, drop_rows_above: dropRowsAbove })}
                       disabled={isCleaning || !headerRow || parseInt(headerRow, 10) < 1}
                       className={btnUI}
                     >
                       Terapkan
                     </button>
                   </div>
+                  <label className="flex items-center gap-2 mt-2.5 text-xs text-slate-600 cursor-pointer select-none">
+                    <input
+                      type="checkbox"
+                      checked={dropRowsAbove}
+                      onChange={(e) => setDropRowsAbove(e.target.checked)}
+                      className="rounded border-slate-300 text-blue-600 focus:ring-blue-500"
+                    />
+                    <span>Hapus baris di atas header</span>
+                  </label>
                 </div>
                 <div className="bg-slate-50/50 p-5 rounded-xl border border-slate-100 flex flex-col justify-between hover:border-slate-200">
                   <span className="text-xs font-bold text-slate-600 uppercase tracking-wide block mb-3">
@@ -889,7 +1013,153 @@ export default function DataExplorer() {
                     </div>
                   </div>
                 </div>
+
+                {/* FITUR 1A: Trim & Standardisasi Teks */}
+                <div className="bg-purple-50/50 p-5 rounded-xl border border-purple-100 flex flex-col justify-between hover:border-purple-200">
+                  <span className="text-xs font-bold text-purple-700 uppercase tracking-wide block mb-3">
+                    Rapikan & Standardisasi Teks
+                  </span>
+                  <div className="flex flex-col gap-2">
+                    <select value={textCol} onChange={(e) => setTextCol(e.target.value)} className={inputUI}>
+                      <option value="">-- Pilih Kolom --</option>
+                      {availableColumns.map((col) => (
+                        <option key={col} value={col}>{col}</option>
+                      ))}
+                    </select>
+                    <div className="flex gap-2">
+                      <select value={textMode} onChange={(e) => setTextMode(e.target.value)} className={inputUI}>
+                        <option value="trim">Hapus Spasi Berlebih</option>
+                        <option value="upper">UPPERCASE</option>
+                        <option value="lower">lowercase</option>
+                        <option value="title">Title Case</option>
+                      </select>
+                      <button
+                        onClick={() => applyCleaning('standardize_text', { column: textCol, mode: textMode })}
+                        disabled={isCleaning || !textCol}
+                        className="shrink-0 bg-purple-600 text-white px-4 rounded-lg text-sm font-semibold hover:bg-purple-700 disabled:opacity-50"
+                      >
+                        Terapkan
+                      </button>
+                    </div>
+                  </div>
+                </div>
+
+                {/* FITUR 1B: Fill Missing Values (Imputasi) */}
+                <div className="bg-emerald-50/50 p-5 rounded-xl border border-emerald-100 flex flex-col justify-between hover:border-emerald-200">
+                  <span className="text-xs font-bold text-emerald-700 uppercase tracking-wide block mb-3">
+                    Isi Nilai Kosong (Fill Null)
+                  </span>
+                  <div className="flex flex-col gap-2">
+                    <select value={fillCol} onChange={(e) => setFillCol(e.target.value)} className={inputUI}>
+                      <option value="">-- Pilih Kolom --</option>
+                      {availableColumns.map((col) => (
+                        <option key={col} value={col}>{col}</option>
+                      ))}
+                    </select>
+                    <div className="flex gap-2">
+                      <select value={fillStrategy} onChange={(e) => setFillStrategy(e.target.value)} className={inputUI}>
+                        <option value="custom">Nilai Kustom</option>
+                        <option value="zero">Isi Angka 0</option>
+                        <option value="mean">Rata-rata (Mean)</option>
+                        <option value="median">Nilai Tengah (Median)</option>
+                        <option value="forward_fill">Forward Fill (Ikut Atas)</option>
+                      </select>
+                      {fillStrategy === 'custom' && (
+                        <input
+                          type="text"
+                          placeholder="Isi..."
+                          value={fillVal}
+                          onChange={(e) => setFillVal(e.target.value)}
+                          className={`${inputUI} w-24`}
+                        />
+                      )}
+                      <button
+                        onClick={() => applyCleaning('fill_nulls', { column: fillCol, strategy: fillStrategy, value: fillVal })}
+                        disabled={isCleaning || !fillCol}
+                        className="shrink-0 bg-emerald-600 text-white px-4 rounded-lg text-sm font-semibold hover:bg-emerald-700 disabled:opacity-50"
+                      >
+                        Isi
+                      </button>
+                    </div>
+                  </div>
+                </div>
+
+                {/* FITUR 2: Duplikat per Kolom (Subset) */}
+                <div className="bg-amber-50/40 p-5 rounded-xl border border-amber-100 flex flex-col justify-between hover:border-amber-200">
+                  <span className="text-xs font-bold text-amber-700 uppercase tracking-wide block mb-3">
+                    Duplikat per Kolom (Subset)
+                  </span>
+                  <div className="flex flex-col gap-2">
+                    <select value={dupSubsetCol} onChange={(e) => setDupSubsetCol(e.target.value)} className={inputUI}>
+                      <option value="">-- Pilih Kolom Kunci --</option>
+                      {availableColumns.map((col) => (
+                        <option key={col} value={col}>{col}</option>
+                      ))}
+                    </select>
+                    <div className="flex gap-2">
+                      <button
+                        onClick={() => handlePreviewIssues('duplicates', undefined, dupSubsetCol)}
+                        disabled={loadingIssues || !dupSubsetCol}
+                        className="flex-1 bg-white border border-amber-300 text-amber-700 py-2 rounded-lg text-xs font-semibold hover:bg-amber-50 disabled:opacity-50"
+                      >
+                        Review
+                      </button>
+                      <button
+                        onClick={() => applyCleaning('drop_duplicates_subset', { columns: [dupSubsetCol], keep: 'first' })}
+                        disabled={isCleaning || !dupSubsetCol}
+                        className="flex-1 bg-amber-500 text-white py-2 rounded-lg text-xs font-semibold hover:bg-amber-600 disabled:opacity-50"
+                      >
+                        Hapus Ganda
+                      </button>
+                    </div>
+                  </div>
+                </div>
+
+                {/* FITUR 3: Bersihkan Mata Uang & Drop Kolom */}
+                <div className="bg-red-50/40 p-5 rounded-xl border border-red-100 flex flex-col justify-between hover:border-red-200">
+                  <span className="text-xs font-bold text-red-700 uppercase tracking-wide block mb-3">
+                    Mata Uang & Hapus Kolom
+                  </span>
+                  <div className="flex flex-col gap-2">
+                    <div className="flex gap-2">
+                      <select value={currencyCol} onChange={(e) => setCurrencyCol(e.target.value)} className={inputUI}>
+                        <option value="">-- Kolom Rp / Angka --</option>
+                        {availableColumns.map((col) => (
+                          <option key={col} value={col}>{col}</option>
+                        ))}
+                      </select>
+                      <button
+                        onClick={() => applyCleaning('clean_currency', { column: currencyCol })}
+                        disabled={isCleaning || !currencyCol}
+                        className="shrink-0 bg-blue-600 text-white px-3 rounded-lg text-xs font-semibold hover:bg-blue-700 disabled:opacity-50"
+                      >
+                        Bersihkan Rp
+                      </button>
+                    </div>
+                    <div className="flex gap-2">
+                      <select value={dropCol} onChange={(e) => setDropCol(e.target.value)} className={inputUI}>
+                        <option value="">-- Hapus Kolom --</option>
+                        {availableColumns.map((col) => (
+                          <option key={col} value={col}>{col}</option>
+                        ))}
+                      </select>
+                      <button
+                        onClick={() => {
+                          if (!dropCol || !confirm(`Yakin ingin menghapus kolom "${dropCol}"?`)) return;
+                          applyCleaning('drop_columns', { columns: [dropCol] });
+                          setDropCol('');
+                        }}
+                        disabled={isCleaning || !dropCol}
+                        className="shrink-0 bg-red-500 text-white px-3 rounded-lg text-xs font-semibold hover:bg-red-600 disabled:opacity-50"
+                      >
+                        Hapus
+                      </button>
+                    </div>
+                  </div>
+                </div>
               </div>
+              </>
+              )}
             </div>
 
             <div className="bg-white rounded-2xl shadow-sm border border-slate-200 overflow-hidden">
@@ -946,12 +1216,34 @@ export default function DataExplorer() {
                                 disabled={isCleaning}
                               />
                             ) : (
-                              <>
-                                {col}{' '}
-                                <span className="text-[10px] font-mono text-blue-500 bg-blue-100 px-2 py-0.5 rounded mt-1 inline-block">
-                                  {type}
-                                </span>
-                              </>
+                              <div className="flex items-center justify-between gap-2 group/col">
+                                <div>
+                                  <span>{col}</span>{' '}
+                                  <span className="text-[10px] font-mono text-blue-500 bg-blue-100 px-2 py-0.5 rounded mt-1 inline-block">
+                                    {type}
+                                  </span>
+                                </div>
+                                <div className="flex items-center gap-0.5 opacity-0 group-hover/col:opacity-100 transition">
+                                  <button
+                                    type="button"
+                                    disabled={isCleaning || availableColumns.indexOf(col) === 0}
+                                    onClick={(e) => { e.stopPropagation(); handleMoveColumn(col, 'left'); }}
+                                    title="Geser kolom ke kiri"
+                                    className="p-0.5 rounded hover:bg-slate-200 text-slate-500 disabled:opacity-30"
+                                  >
+                                    <ChevronLeft size={13} />
+                                  </button>
+                                  <button
+                                    type="button"
+                                    disabled={isCleaning || availableColumns.indexOf(col) === availableColumns.length - 1}
+                                    onClick={(e) => { e.stopPropagation(); handleMoveColumn(col, 'right'); }}
+                                    title="Geser kolom ke kanan"
+                                    className="p-0.5 rounded hover:bg-slate-200 text-slate-500 disabled:opacity-30"
+                                  >
+                                    <ChevronRight size={13} />
+                                  </button>
+                                </div>
+                              </div>
                             )}
                           </th>
                         ))}
@@ -966,7 +1258,7 @@ export default function DataExplorer() {
                                 <span>{origIdx + 1}</span>
                                 <button
                                   type="button"
-                                  onClick={() => applyCleaning('set_header', { index: origIdx })}
+                                  onClick={() => applyCleaning('set_header', { index: origIdx, drop_rows_above: dropRowsAbove })}
                                   disabled={isCleaning}
                                   title={`Jadikan Baris ${origIdx + 1} sebagai Header`}
                                   className="opacity-0 group-hover:opacity-100 p-1 rounded hover:bg-blue-100 text-blue-600 transition"

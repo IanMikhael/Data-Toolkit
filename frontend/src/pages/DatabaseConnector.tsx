@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import axios from 'axios';
 import { useNavigate } from 'react-router-dom';
-import { Server, Database, Key, User, Play, Loader2, AlertCircle, HardDrive } from 'lucide-react';
+import { Server, Database, Key, Play, Loader2, AlertCircle, HardDrive } from 'lucide-react';
 import { useDataStore } from '../store/useDataStore';
 
 export default function DatabaseConnector() {

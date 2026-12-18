@@ -1,3 +1,5 @@
+from fastapi import Depends
+from app.core.security import get_current_user, safe_file_path, assert_readonly_sql
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel
 from typing import Optional
@@ -6,7 +8,7 @@ import polars as pl
 import os
 from app.database import get_db, log_sql_action
 
-router = APIRouter()
+router = APIRouter(dependencies=[Depends(get_current_user)])
 
 class QueryRequest(BaseModel):
     file_path: Optional[str] = None
@@ -88,7 +90,7 @@ async def execute_sql(request: QueryRequest):
             arrow_table = df.to_arrow()
             conn.register('dataset', arrow_table)
         
-        result = conn.execute(request.query)
+        result = conn.execute(assert_readonly_sql(request.query))
         try:
             arrow_result = result.fetch_arrow_table()
             result_df = pl.from_arrow(arrow_result)

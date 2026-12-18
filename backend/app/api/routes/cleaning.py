@@ -1,3 +1,5 @@
+from fastapi import Depends
+from app.core.security import get_current_user, safe_file_path, assert_readonly_sql
 # from fastapi import APIRouter, HTTPException
 # from pydantic import BaseModel
 # import polars as pl
@@ -256,7 +258,7 @@
 #                 "dtypes": {col: str(dtype) for col, dtype in zip(df.columns, df.dtypes)},
 #                 "duplicate_count": int(df.is_duplicated().sum()),
 #                 "null_counts": null_counts,
-#                 "preview": df.head(500).to_dicts()
+#                 "preview": df.head(100).to_dicts()
 #             }
 #         }
 #     except HTTPException:
@@ -271,12 +273,118 @@ from pydantic import BaseModel
 import polars as pl
 from typing import List, Dict, Any, Optional
 import os
+import shutil
+import hashlib
 import re
 from app.database import get_db
 from app.utils.dataset_loader import load_dataframe, make_unique_columns, get_excel_sheets
 import xlsxwriter
 
-router = APIRouter()
+router = APIRouter(dependencies=[Depends(get_current_user)])
+
+HISTORY_ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "..", ".history")
+_HISTORY_STACKS: Dict[str, Dict[str, List[str]]] = {}
+
+def _file_key(file_path: str) -> str:
+    return hashlib.md5(os.path.abspath(file_path).encode("utf-8")).hexdigest()
+
+def _save_snapshot(file_path: str, max_steps: int = 10):
+    if not os.path.exists(file_path):
+        return
+    key = _file_key(file_path)
+    folder = os.path.join(HISTORY_ROOT, key)
+    os.makedirs(folder, exist_ok=True)
+    ext = os.path.splitext(file_path)[1]
+    snap_path = os.path.join(folder, f"snap_{len(os.listdir(folder))}_{int(os.path.getmtime(file_path)*1000)}{ext}")
+    shutil.copy2(file_path, snap_path)
+    stack = _HISTORY_STACKS.setdefault(key, {"undo": [], "redo": []})
+    stack["undo"].append(snap_path)
+    stack["redo"].clear()
+    while len(stack["undo"]) > max_steps:
+        old = stack["undo"].pop(0)
+        if os.path.exists(old):
+            try: os.remove(old)
+            except Exception: pass
+
+def _build_df_response(file_path: str, sheet_name: Optional[str] = None):
+    df, sheet_names, current_sheet = load_dataframe(file_path, sheet_name)
+    null_counts = {col: int(df[col].is_null().sum()) for col in df.columns}
+    key = _file_key(file_path)
+    stack = _HISTORY_STACKS.get(key, {"undo": [], "redo": []})
+    return {
+        "status": "success",
+        "data": {
+            "sheet_names": sheet_names,
+            "current_sheet": current_sheet,
+            "rows": df.height,
+            "columns": df.width,
+            "dtypes": {col: str(dtype) for col, dtype in zip(df.columns, df.dtypes)},
+            "duplicate_count": int(df.is_duplicated().sum()),
+            "null_counts": null_counts,
+            "preview": df.head(100).to_dicts(),
+            "can_undo": len(stack["undo"]) > 0,
+            "can_redo": len(stack["redo"]) > 0,
+            "undo_count": len(stack["undo"]),
+            "redo_count": len(stack["redo"]),
+        }
+    }
+
+class HistoryRequest(BaseModel):
+    file_path: str
+    sheet_name: Optional[str] = None
+
+@router.get("/history")
+async def get_history_status(file_path: str):
+    key = _file_key(file_path)
+    stack = _HISTORY_STACKS.get(key, {"undo": [], "redo": []})
+    return {
+        "status": "success",
+        "data": {
+            "can_undo": len(stack["undo"]) > 0,
+            "can_redo": len(stack["redo"]) > 0,
+            "undo_count": len(stack["undo"]),
+            "redo_count": len(stack["redo"]),
+        }
+    }
+
+@router.post("/undo")
+async def undo_cleaning(request: HistoryRequest):
+    key = _file_key(request.file_path)
+    stack = _HISTORY_STACKS.get(key, {"undo": [], "redo": []})
+    if not stack["undo"]:
+        raise HTTPException(status_code=400, detail="Tidak ada langkah sebelumnya untuk di-Undo.")
+    folder = os.path.join(HISTORY_ROOT, key)
+    os.makedirs(folder, exist_ok=True)
+    ext = os.path.splitext(request.file_path)[1]
+    redo_snap = os.path.join(folder, f"redo_{len(os.listdir(folder))}{ext}")
+    shutil.copy2(request.file_path, redo_snap)
+    stack["redo"].append(redo_snap)
+
+    prev_snap = stack["undo"].pop()
+    shutil.copy2(prev_snap, request.file_path)
+    try: os.remove(prev_snap)
+    except Exception: pass
+    return _build_df_response(request.file_path, request.sheet_name)
+
+@router.post("/redo")
+async def redo_cleaning(request: HistoryRequest):
+    key = _file_key(request.file_path)
+    stack = _HISTORY_STACKS.get(key, {"undo": [], "redo": []})
+    if not stack["redo"]:
+        raise HTTPException(status_code=400, detail="Tidak ada langkah untuk di-Redo.")
+    folder = os.path.join(HISTORY_ROOT, key)
+    os.makedirs(folder, exist_ok=True)
+    ext = os.path.splitext(request.file_path)[1]
+    undo_snap = os.path.join(folder, f"undo_{len(os.listdir(folder))}{ext}")
+    shutil.copy2(request.file_path, undo_snap)
+    stack["undo"].append(undo_snap)
+
+    next_snap = stack["redo"].pop()
+    shutil.copy2(next_snap, request.file_path)
+    try: os.remove(next_snap)
+    except Exception: pass
+    return _build_df_response(request.file_path, request.sheet_name)
+
 
 
 class CleaningOperation(BaseModel):
@@ -296,6 +404,7 @@ async def preview_issues(
     issue_type: str,
     sheet_name: Optional[str] = None,
     column_name: Optional[str] = None,
+    subset_cols: Optional[str] = None,
     limit: int = 500,
 ):
     if not os.path.exists(file_path):
@@ -305,7 +414,11 @@ async def preview_issues(
         df_indexed = df.with_row_index("temp_idx")
 
         if issue_type == "duplicates":
-            mask = df.is_duplicated()
+            if subset_cols:
+                cols = [c.strip() for c in subset_cols.split(",") if c.strip() in df.columns]
+                mask = df.select(cols).is_duplicated() if cols else df.is_duplicated()
+            else:
+                mask = df.is_duplicated()
             issues = df_indexed.filter(mask)
         elif issue_type == "nulls":
             if column_name:
@@ -338,7 +451,8 @@ async def clean_data(request: CleaningRequest):
         raise HTTPException(status_code=404, detail="File tidak ditemukan.")
     try:
         lower_path = request.file_path.lower()
-        df, sheet_names, current_sheet = load_dataframe(request.file_path, request.sheet_name)
+        _save_snapshot(request.file_path)
+        df, sheet_names, current_sheet = load_dataframe(safe_file_path(request.file_path), request.sheet_name)
 
         for op in request.operations:
             action = op.action
@@ -350,10 +464,14 @@ async def clean_data(request: CleaningRequest):
                 df = df.drop_nulls()
             elif action == 'set_header':
                 idx = int(params.get('index', 0))
+                drop_above = bool(params.get('drop_rows_above', True))
                 if idx < 0 or idx >= df.height:
                     raise HTTPException(status_code=400, detail=f"Nomor baris harus antara 1 sampai {df.height}.")
                 new_headers = df.row(idx)
-                df = df.slice(idx + 1)
+                if drop_above or idx == 0:
+                    df = df.slice(idx + 1)
+                else:
+                    df = pl.concat([df.slice(0, idx), df.slice(idx + 1)], how="vertical_relaxed")
                 df.columns = make_unique_columns(list(new_headers))
             elif action == 'rename_columns':
                 updated_cols = [params.get(c, c) for c in df.columns]
@@ -425,6 +543,93 @@ async def clean_data(request: CleaningRequest):
                             )
                             .drop("temp_row_idx")
                         )
+            elif action == 'standardize_text':
+                col = params.get('column')
+                mode = params.get('mode', 'trim')
+                if col in df.columns:
+                    expr = pl.col(col).cast(pl.Utf8).str.replace_all(r"\s+", " ").str.strip_chars()
+                    if mode == 'upper':
+                        expr = expr.str.to_uppercase()
+                    elif mode == 'lower':
+                        expr = expr.str.to_lowercase()
+                    elif mode == 'title':
+                        expr = expr.str.to_titlecase()
+                    df = df.with_columns(expr.alias(col))
+            elif action == 'fill_nulls':
+                col = params.get('column')
+                strategy = params.get('strategy', 'custom')
+                custom_val = str(params.get('value', ''))
+                if col in df.columns:
+                    if strategy == 'forward_fill':
+                        df = df.with_columns(pl.col(col).forward_fill().alias(col))
+                    elif strategy == 'zero':
+                        df = df.with_columns(pl.col(col).cast(pl.Float64, strict=False).fill_null(0.0).alias(col))
+                    elif strategy == 'mean':
+                        num_s = df[col].cast(pl.Float64, strict=False)
+                        m_val = num_s.mean()
+                        if m_val is not None:
+                            df = df.with_columns(num_s.fill_null(round(float(m_val), 4)).alias(col))
+                    elif strategy == 'median':
+                        num_s = df[col].cast(pl.Float64, strict=False)
+                        med_val = num_s.median()
+                        if med_val is not None:
+                            df = df.with_columns(num_s.fill_null(round(float(med_val), 4)).alias(col))
+                    else:
+                        col_dt = df.schema[col]
+                        try:
+                            lit_v = pl.lit(custom_val).cast(col_dt, strict=True)
+                            df = df.with_columns(pl.col(col).fill_null(lit_v).alias(col))
+                        except Exception:
+                            df = df.with_columns(pl.col(col).cast(pl.Utf8).fill_null(custom_val).alias(col))
+            elif action == 'drop_columns':
+                cols = [c for c in params.get('columns', []) if c in df.columns]
+                if cols and len(cols) < df.width:
+                    df = df.drop(cols)
+                elif cols and len(cols) >= df.width:
+                    raise HTTPException(status_code=400, detail="Tidak bisa menghapus seluruh kolom dataset.")
+            elif action == 'clean_currency':
+                col = params.get('column')
+                if col in df.columns:
+                    def parse_curr(val):
+                        if val is None:
+                            return None
+                        s = str(val).strip()
+                        if not s:
+                            return None
+                        is_neg = s.startswith("(") and s.endswith(")")
+                        s = re.sub(r"[^0-9,.\-]", "", s)
+                        if not s or s == "-":
+                            return None
+                        if "," in s and "." in s:
+                            if s.rfind(",") > s.rfind("."):
+                                s = s.replace(".", "").replace(",", ".")
+                            else:
+                                s = s.replace(",", "")
+                        elif "," in s:
+                            parts = s.split(",")
+                            if len(parts) == 2 and len(parts[1]) <= 2:
+                                s = s.replace(",", ".")
+                            else:
+                                s = s.replace(",", "")
+                        elif s.count(".") > 1:
+                            s = s.replace(".", "")
+                        try:
+                            num = float(s)
+                            return -abs(num) if is_neg else num
+                        except Exception:
+                            return None
+                    cleaned_vals = [parse_curr(v) for v in df[col].to_list()]
+                    df = df.with_columns(pl.Series(name=col, values=cleaned_vals, dtype=pl.Float64))
+            elif action == 'drop_duplicates_subset':
+                cols = [c for c in params.get('columns', []) if c in df.columns]
+                keep = params.get('keep', 'first')
+                if cols:
+                    df = df.unique(subset=cols, keep=keep, maintain_order=True)
+            elif action == 'reorder_columns':
+                order = params.get('columns', [])
+                valid_order = [c for c in order if c in df.columns]
+                remaining = [c for c in df.columns if c not in valid_order]
+                df = df.select(valid_order + remaining)
             elif action == 'delete_rows':
                 indices = params.get('indices', [])
                 if indices:
@@ -476,7 +681,11 @@ async def clean_data(request: CleaningRequest):
                 "dtypes": {col: str(dtype) for col, dtype in zip(df.columns, df.dtypes)},
                 "duplicate_count": int(df.is_duplicated().sum()),
                 "null_counts": null_counts,
-                "preview": df.head(500).to_dicts()
+                "preview": df.head(100).to_dicts(),
+                "can_undo": len(_HISTORY_STACKS.get(_file_key(request.file_path), {"undo": []})["undo"]) > 0,
+                "can_redo": len(_HISTORY_STACKS.get(_file_key(request.file_path), {"redo": []})["redo"]) > 0,
+                "undo_count": len(_HISTORY_STACKS.get(_file_key(request.file_path), {"undo": []})["undo"]),
+                "redo_count": len(_HISTORY_STACKS.get(_file_key(request.file_path), {"redo": []})["redo"]),
             }
         }
     except HTTPException:

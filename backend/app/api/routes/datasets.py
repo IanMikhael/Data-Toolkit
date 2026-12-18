@@ -1,3 +1,5 @@
+from fastapi import Depends
+from app.core.security import get_current_user, safe_file_path, assert_readonly_sql
 from fastapi import APIRouter, UploadFile, File, HTTPException
 import shutil
 import os
@@ -8,7 +10,7 @@ import polars as pl
 from fastapi.responses import FileResponse
 import openpyxl
 
-router = APIRouter()
+router = APIRouter(dependencies=[Depends(get_current_user)])
 STORAGE_DIR = os.path.abspath(os.path.join(os.getcwd(), "../storage/datasets"))
 os.makedirs(STORAGE_DIR, exist_ok=True)
 

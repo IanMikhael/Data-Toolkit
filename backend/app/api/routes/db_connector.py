@@ -1,3 +1,5 @@
+from fastapi import Depends
+from app.core.security import get_current_user, safe_file_path, assert_readonly_sql
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel
 import polars as pl
@@ -5,7 +7,7 @@ import os
 import time
 from app.database import get_db, log_action, STORAGE_DIR
 
-router = APIRouter()
+router = APIRouter(dependencies=[Depends(get_current_user)])
 
 class DBConfig(BaseModel):
     db_type: str

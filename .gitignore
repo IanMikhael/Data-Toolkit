@@ -18,3 +18,12 @@ backend/.pytest_cache/
 
 # Storage / Data Toolkit
 storage/
+
+backend/.env
+.history/
+
+backend/data/users.json
+backend/logs/
+backups/
+*.bak
+*.sec.bak

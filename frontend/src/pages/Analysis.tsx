@@ -1,6 +1,6 @@
 import { useState, useRef, useEffect } from 'react';
 import axios from 'axios';
-import { Database, Play, AlertCircle, FileCode2, Download, CheckCircle2, Save, Plus, Clock, Trash2, Edit2, X } from 'lucide-react';
+import { Database, Play, Loader2, AlertCircle, FileCode2, Download, CheckCircle2, Save, Plus, Clock, Trash2, Edit2, X } from 'lucide-react';
 import { useDataStore } from '../store/useDataStore';
 
 export default function Analysis() {

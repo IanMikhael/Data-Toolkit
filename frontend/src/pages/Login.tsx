@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import axios from 'axios';
 import { useNavigate } from 'react-router-dom';
 import { User, Lock, LogIn, Database, Eye, EyeOff } from 'lucide-react';
 import { useAuthStore } from '../store/useAuthStore';
@@ -10,17 +11,24 @@ export default function Login() {
   
   // STATE BARU: Untuk toggle hide/unhide password
   const [showPassword, setShowPassword] = useState(false);
+  const [isLoading, setIsLoading] = useState(false);
   
   const login = useAuthStore((state) => state.login);
   const navigate = useNavigate();
 
-  const handleLogin = (e: React.FormEvent) => {
+  const handleLogin = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (username === 'admin' && password === 'Masbang14!') {
+    setError('');
+    setIsLoading(true);
+    try {
+      await axios.post('/api/auth/login', { username, password });
       login();
       navigate('/');
-    } else {
-      setError('Username atau password salah');
+    } catch (err: any) {
+      const msg = err?.response?.data?.detail || 'Username atau password salah';
+      setError(msg);
+    } finally {
+      setIsLoading(false);
     }
   };
 
@@ -112,7 +120,8 @@ export default function Login() {
             {/* Tombol Login */}
             <button
               type="submit"
-              className="w-full bg-[#0F172A] hover:bg-blue-600 text-white font-bold py-4 rounded-[1.25rem] transition-all duration-300 shadow-lg hover:shadow-blue-600/30 flex justify-center items-center gap-2 mt-2 active:scale-[0.98]"
+              disabled={isLoading}
+              className="w-full disabled:opacity-60 bg-[#0F172A] hover:bg-blue-600 text-white font-bold py-4 rounded-[1.25rem] transition-all duration-300 shadow-lg hover:shadow-blue-600/30 flex justify-center items-center gap-2 mt-2 active:scale-[0.98]"
             >
               Sign In <LogIn size={18} />
             </button>
